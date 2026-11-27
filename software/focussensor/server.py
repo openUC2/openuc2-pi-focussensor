@@ -292,14 +292,20 @@ def create_app(config: Dict[str, Any], engine: Optional[FocusEngine] = None) -> 
 
         async def frames():
             period = 1.0 / target_fps
+            last_seq = None
             while True:
                 start = time.monotonic()
                 frame, projection, sample = engine.snapshot()
-                if frame is not None:
+                # Only encode a frame we have not sent yet, and do it off the
+                # event loop: rendering inline stalled every WebSocket on the
+                # server for as long as the JPEG took.
+                if frame is not None and sample and sample["seq"] != last_seq:
+                    last_seq = sample["seq"]
                     try:
-                        jpeg = overlay.render(frame, projection, sample,
-                                              quality=jpeg_quality, scale=scale,
-                                              max_width=max_width or preview_max_width)
+                        jpeg = await asyncio.to_thread(
+                            overlay.render, frame, projection, sample,
+                            quality=jpeg_quality, scale=scale,
+                            max_width=max_width or preview_max_width)
                         yield (b"--" + boundary.encode() + b"\r\n"
                                b"Content-Type: image/jpeg\r\n"
                                b"Content-Length: " + str(len(jpeg)).encode() + b"\r\n\r\n"
@@ -430,7 +436,7 @@ _DEBUG_PAGE = """<!doctype html>
  a { color:#58a6ff; }
 </style></head><body>
 <h1>openUC2 focus sensor</h1>
-<img src="/api/stream.mjpg" alt="focus sensor view">
+<img id="view" src="/api/stream.mjpg" alt="focus sensor view">
 <div class="grid">
   <div class="cell"><div class="k">focus (px)</div><div class="v" id="focus">–</div></div>
   <div class="cell"><div class="k">separation (px)</div><div class="v" id="sep">–</div></div>
@@ -444,6 +450,8 @@ _DEBUG_PAGE = """<!doctype html>
   <label>sigma</label><input id="sigma" type="number" step="0.5">
   <button onclick="apply()">apply</button>
   <button onclick="save()">save to config</button>
+  <label><input type="checkbox" checked style="width:auto"
+    onchange="view.src = this.checked ? '/api/stream.mjpg' : 'data:,'"> preview</label>
 </div>
 <div class="row" id="simrow" hidden>
   <label>set sim z (um)</label><input id="simz" type="number" step="0.5">

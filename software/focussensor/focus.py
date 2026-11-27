@@ -160,14 +160,16 @@ class PeakFocusEstimator:
         im = np.asarray(frame)
         if im.ndim == 3:  # colour sensor: collapse to luma-ish
             im = im.mean(axis=2)
-        im = im.astype(np.float32, copy=False)
 
         sample = FocusSample(seq=self._seq, t=time.time(), t_mono=t_start)
         if saturation_value:
             sample.saturated_fraction = float(np.count_nonzero(im >= saturation_value) / im.size)
 
-        # 1) project along y -> one row of x
-        proj = np.max(im, axis=0) if p.projection_mode == "max" else np.mean(im, axis=0)
+        # 1) project along y -> one row of x. Stay in the frame's own dtype and
+        # convert only the projection: a float32 copy of a 5 Mpx frame is 20 MB
+        # per sample, which on a Pi Zero costs more than everything else here.
+        proj = (np.max(im, axis=0) if p.projection_mode == "max"
+                else np.mean(im, axis=0, dtype=np.float32)).astype(np.float32)
 
         # 2) baseline removal
         if p.background_threshold is not None:

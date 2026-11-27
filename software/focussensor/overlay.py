@@ -41,20 +41,28 @@ def render(frame: np.ndarray,
     if not _HAVE_PIL:
         raise RuntimeError("Pillow is required for the debug image endpoints")
 
-    data = _stretch(frame) if stretch else np.clip(frame, 0, 255).astype(np.uint8)
-    image = Image.fromarray(data).convert("RGB")
-
     # Cap the width before annotating, so the labels stay legible instead of
     # being shrunk with the image. A full-frame preview is never wanted: it is
     # for looking at, and encoding one costs more than the estimator it would
     # be stealing time from.
+    height, width = frame.shape[:2]
     effective = float(scale or 1.0)
-    if max_width and image.width * effective > max_width:
-        effective = max_width / image.width
-    if effective != 1.0:
-        image = image.resize((max(1, int(image.width * effective)),
-                              max(1, int(image.height * effective))),
-                             Image.BILINEAR if effective < 1.0 else Image.NEAREST)
+    if max_width and width * effective > max_width:
+        effective = max_width / width
+    out_size = (max(1, int(width * effective)), max(1, int(height * effective)))
+
+    # Decimate *before* any per-pixel maths, so the cost follows the preview
+    # size rather than the sensor size (5 Mpx -> ~0.5 Mpx at 800 px wide).
+    # ponytail: plain striding can skip a spot narrower than the step; switch
+    # to max-pooling if sub-3-px spots ever vanish from the preview.
+    step = max(1, round(1.0 / effective)) if effective < 1.0 else 1
+    frame = frame[::step, ::step]
+
+    data = _stretch(frame) if stretch else np.clip(frame, 0, 255).astype(np.uint8)
+    image = Image.fromarray(data)
+    if image.size != out_size:
+        image = image.resize(out_size, Image.BILINEAR if effective < 1.0 else Image.NEAREST)
+    image = image.convert("RGB")
 
     if overlay:
         _annotate(image, projection, sample or {})
